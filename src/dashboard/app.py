@@ -1,35 +1,52 @@
 """
 Dashboard layer for K9 Sentinel.
-Flask web server - controller only (no HTML in this file).
+Flask web server - controller only.
 """
-from flask import Flask, Response, render_template, jsonify, request
+import time
 import threading
-import json
+import collections
+
+from flask import Flask, Response, render_template, jsonify, request
 
 app = Flask(__name__, template_folder="views")
 
-# Shared state (injected from main.py)
-latest_frame = None
+_lock = threading.Lock()
+latest_frame: bytes = None
 stats = {}
-alert_log = []
+alert_log = collections.deque(maxlen=12)
+
+# Mutable conf threshold — written by /set_conf, read by main loop
+_conf_threshold = [0.35]
+
+
+def update_frame(buf: bytes):
+    """Thread-safe frame update from the inference loop."""
+    global latest_frame
+    with _lock:
+        latest_frame = buf
+
+
+def get_conf_threshold() -> float:
+    return _conf_threshold[0]
 
 
 @app.route("/")
 def index():
-    """Serve the main dashboard page."""
     return render_template("index.html")
 
 
 @app.route("/stream")
 def stream():
-    """MJPEG video stream."""
     def generate():
         while True:
-            if latest_frame:
-                yield (b'--frame\r\n'
-                       b'Content-Type: image/jpeg\r\n\r\n' + latest_frame + b'\r\n')
-            else:
-                yield b''
+            with _lock:
+                frame = latest_frame
+            if frame is None:
+                time.sleep(0.05)
+                continue
+            yield (b'--frame\r\n'
+                   b'Content-Type: image/jpeg\r\n\r\n' + frame + b'\r\n')
+            time.sleep(0.033)  # ~30 fps cap on stream consumer
     return Response(generate(), mimetype='multipart/x-mixed-replace; boundary=frame')
 
 
@@ -47,13 +64,13 @@ def get_alert_log():
 def set_conf():
     try:
         v = float(request.args.get("val", 0.35))
-        print(f"Confidence threshold updated to {v}")
-    except:
+        _conf_threshold[0] = max(0.10, min(0.90, v))
+    except (ValueError, TypeError):
         pass
     return "", 204
 
 
 def run_dashboard(host="0.0.0.0", port=5000):
-    """Run the Flask dashboard in a background thread."""
+    """Run Flask in a background thread. Call once."""
     print(f"🌐 Starting K9 Sentinel dashboard on http://{host}:{port}")
     app.run(host=host, port=port, threaded=True, debug=False)

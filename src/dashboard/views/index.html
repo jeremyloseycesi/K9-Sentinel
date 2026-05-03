@@ -129,6 +129,7 @@
         <div class="status-lbl">K9 Health Status</div>
         <div class="status-level" id="status-level" style="color:var(--normal)">NORMAL</div>
         <div class="status-score" id="status-score">Score: 0.0 / 100</div>
+        <div class="status-score" id="temp-display">Temp: -- °C | Humidity: --%</div>
       </div>
     </div>
 
@@ -236,6 +237,9 @@ function pollStats() {
     document.getElementById('dogs').textContent = d.dogs;
     document.getElementById('fps').innerHTML = d.fps.toFixed(1) + '<small>fps</small>';
     document.getElementById('frames').textContent = d.frame_count.toLocaleString();
+    const tempStr = d.temperature_c != null ? d.temperature_c.toFixed(1) : '--';
+    const humStr  = d.humidity_pct  != null ? d.humidity_pct.toFixed(0)  : '--';
+    document.getElementById('temp-display').textContent = 'Temp: ' + tempStr + ' °C | Hum: ' + humStr + '%';
 
     const h = d.health;
     applyLevel(h.level);
