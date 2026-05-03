@@ -4,3 +4,4 @@ opencv-python>=4.9.0
 numpy
 meshtastic
 pyyaml
+smbus2
