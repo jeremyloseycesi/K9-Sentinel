@@ -1,8 +1,6 @@
 # YOLO / training artifacts
 runs/
 *.pt
-best.pt
-last.pt
 *.onnx
 *.engine
 
@@ -24,5 +22,17 @@ Thumbs.db
 # Logs
 *.log
 
-# Datasets
-ultralytics/datasets/
+# Datasets — training images, never commit these
+datasets/
+
+# Video files — too large for git, use local storage
+*.mp4
+*.MP4
+*.mov
+*.avi
+
+# Test output CSVs
+*.csv
+
+# Claude Code internal file
+CLAUDE.md
