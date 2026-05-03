@@ -382,7 +382,7 @@ class DogHealthAnalyzer:
         self._tongue_tip = self._tongue_search = self._tongue_ext = None
 
         if result.boxes is None or len(result.boxes) == 0:
-            self._s = {k: v * 0.94 for k, v in self._s.items()}
+            self._decay_signals()
             self._tick()
             return self._emit()
 
@@ -390,25 +390,36 @@ class DogHealthAnalyzer:
         x1, y1, x2, y2 = map(int, result.boxes.xyxy[idx].tolist())
 
         panting = self._tongue_blob(frame, x1, y1, x2, y2)
-
-        head = 0.0
-        if result.keypoints is not None:
-            kd = result.keypoints.data
-            if idx < len(kd):
-                head = self._droop_topmost(kd[idx], y1, y2)
-
+        head = self._compute_head_droop(result, idx, y1, y2)
         posture = self._posture(x1, y1, x2, y2)
-        raw = panting * 45.0 + head * 30.0 + posture * 25.0
+        
+        self._update_signals(panting, head, posture)
+        self._tick()
+        return self._emit()
 
+    # ── Private ─────────────────────────────────────────────────────────
+    def _decay_signals(self):
+        """Decay all signals when no dog is detected."""
+        self._s = {k: v * 0.94 for k, v in self._s.items()}
+
+    def _compute_head_droop(self, result, idx, y1, y2) -> float:
+        """Compute head droop score from keypoints."""
+        if result.keypoints is None:
+            return 0.0
+        kd = result.keypoints.data
+        if idx >= len(kd):
+            return 0.0
+        return self._droop_topmost(kd[idx], y1, y2)
+
+    def _update_signals(self, panting: float, head: float, posture: float):
+        """Update all signal scores with EMA smoothing."""
+        raw = panting * 45.0 + head * 30.0 + posture * 25.0
         a = self.ALPHA
         self._s["score"]   = a * raw           + (1 - a) * self._s["score"]
         self._s["panting"] = a * panting * 100  + (1 - a) * self._s["panting"]
         self._s["posture"] = a * posture * 100  + (1 - a) * self._s["posture"]
         self._s["head"]    = a * head    * 100  + (1 - a) * self._s["head"]
-        self._tick()
-        return self._emit()
 
-    # ── Private ─────────────────────────────────────────────────────────
     def _tick(self):
         new = next((lv for thr, lv in LEVELS if self._s["score"] < thr), "CRITICAL")
         if new == self._pending:
@@ -450,19 +461,36 @@ class DogHealthAnalyzer:
         bw, bh = x2 - x1, y2 - y1
 
         # Head region: top 55% of bbox, trim 10% on each side to clip background
-        sx1 = max(0, x1 + int(bw * 0.10))
-        sx2 = min(frame.shape[1], x2 - int(bw * 0.10))
-        sy1 = max(0, y1)
-        sy2 = min(frame.shape[0], y1 + int(bh * 0.55))
-
+        sx1, sx2, sy1, sy2 = self._compute_search_region(frame, x1, x2, y1, y2, bw, bh)
         self._tongue_search = (sx1, sy1, sx2, sy2)
 
         if sy2 <= sy1 or sx2 <= sx1:
             return 0.0
 
         roi = frame[sy1:sy2, sx1:sx2]
-        hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+        mask = self._create_tongue_mask(roi)
+        
+        blob_info = self._find_largest_blob(mask, bw, bh)
+        if blob_info is None:
+            return 0.0
 
+        area, by_blob, bh_blob, cx_blob = blob_info
+        self._compute_tongue_tip(sx1, sy1, by_blob, bh_blob, cx_blob)
+        
+        return self._compute_tongue_score(area, y1, bh, sx1, sx2, sy1, sy2)
+
+    def _compute_search_region(self, frame, x1, x2, y1, y2, bw, bh):
+        """Compute the search region for tongue detection."""
+        sx1 = max(0, x1 + int(bw * 0.10))
+        sx2 = min(frame.shape[1], x2 - int(bw * 0.10))
+        sy1 = max(0, y1)
+        sy2 = min(frame.shape[0], y1 + int(bh * 0.55))
+        return sx1, sx2, sy1, sy2
+
+    def _create_tongue_mask(self, roi):
+        """Create a mask for pink/red tongue detection."""
+        hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+        
         # Pink/red tongue mask — three overlapping ranges for light to dark pink
         mask = (
             cv2.inRange(hsv, np.array([  0, 60, 100]), np.array([ 16, 255, 255]))
@@ -474,11 +502,13 @@ class DogHealthAnalyzer:
         k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN,  k)
         mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, k)
+        return mask
 
-        # Find the largest connected pink blob
+    def _find_largest_blob(self, mask, bw, bh):
+        """Find the largest connected pink blob that meets minimum size."""
         n, _, stats, centroids = cv2.connectedComponentsWithStats(mask, 8)
         if n < 2:
-            return 0.0
+            return None
 
         # Ignore tiny specks — must be at least 0.4% of bbox area
         min_px = max(80, bw * bh * 0.004)
@@ -486,26 +516,31 @@ class DogHealthAnalyzer:
                   for i in range(1, n)
                   if stats[i, cv2.CC_STAT_AREA] >= min_px]
         if not blobs:
-            return 0.0
+            return None
 
         area, li = max(blobs)
         by_blob = int(stats[li, cv2.CC_STAT_TOP])
         bh_blob = int(stats[li, cv2.CC_STAT_HEIGHT])
         cx_blob = int(centroids[li][0])
+        return area, by_blob, bh_blob, cx_blob
 
-        tip_y = int(sy1 + by_blob + bh_blob)   # lowest pixel of blob in frame coords
+    def _compute_tongue_tip(self, sx1, sy1, by_blob, bh_blob, cx_blob):
+        """Compute and store the tongue tip position."""
+        tip_y = int(sy1 + by_blob + bh_blob)
         tip_x = int(sx1 + cx_blob)
         self._tongue_tip = (tip_x, tip_y)
 
-        # Extension: how far the blob's bottom is below the top of the bbox
+    def _compute_tongue_score(self, area, y1, bh, sx1, sx2, sy1, sy2):
+        """Compute the final tongue extension score."""
+        tip_y = self._tongue_tip[1]
         ext = (tip_y - y1) / max(bh, 1)
         self._tongue_ext = ext
 
-        # Area relative to head region — a big visible tongue fills a decent fraction
+        # Area relative to head region
         head_px    = (sx2 - sx1) * (sy2 - sy1)
         area_score = min(1.0, area / max(head_px * 0.15, 1))
 
-        # Depth score — tip at 10% of bbox = 0 (barely open), tip at 50%+ = 1
+        # Depth score
         depth_score = min(1.0, max(0.0, (ext - 0.10) / 0.40))
 
         return float(area_score * 0.35 + depth_score * 0.65)
@@ -523,7 +558,7 @@ class DogHealthAnalyzer:
         upper_bound = y1 + (y2 - y1) * 0.60
         best_y = None
         for ki in range(len(kpts)):
-            x, y, conf = float(kpts[ki][0]), float(kpts[ki][1]), float(kpts[ki][2])
+            _, y, conf = float(kpts[ki][0]), float(kpts[ki][1]), float(kpts[ki][2])
             if conf >= KPT_CONF_MIN and y1 <= y < upper_bound:
                 if best_y is None or y < best_y:
                     best_y = y
@@ -540,192 +575,3 @@ class DogHealthAnalyzer:
         Flat/collapsed dog: aspect ratio 2.5+ → score approaches 1.
         """
         ar = (x2 - x1) / max(y2 - y1, 1)
-        return float(min(1.0, max(0.0, (ar - 1.4) / 1.8)))
-
-
-# ── Helpers ───────────────────────────────────────────────────────────
-def _level_detail(signals: dict) -> str:
-    msgs = {
-        "panting":    "Extended tongue / heavy panting detected",
-        "posture":    "Flat body posture detected",
-        "head_droop": "Head drooping / low energy",
-    }
-    return msgs.get(max(signals, key=signals.get), "Multiple distress signals")
-
-
-def _draw_overlay(frame: np.ndarray, health: dict) -> np.ndarray:
-    """Draw health status, tongue search region, and detected tip on the frame."""
-    level  = health["level"]
-    score  = health["score"]
-    color  = LEVEL_CV[level]
-    h, w   = frame.shape[:2]
-    border = 4 if level in ("WARNING", "CRITICAL") else 2
-
-    # Frame edge border
-    cv2.rectangle(frame, (0, 0), (w - 1, h - 1), color, border * 2)
-
-    # Status badge — top-right corner
-    label = f"{level}  {score:.0f}"
-    fs, tk = 0.62, 2
-    (tw, th), bl = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, fs, tk)
-    pad = 5
-    x0 = max(5, w - tw - pad * 2 - 8)
-    y0 = 8
-    cv2.rectangle(frame, (x0, y0), (x0 + tw + pad * 2, y0 + th + bl + pad + 2), color, -1)
-    cv2.putText(frame, label, (x0 + pad, y0 + th + 3),
-                cv2.FONT_HERSHEY_SIMPLEX, fs, (15, 15, 15), tk, cv2.LINE_AA)
-
-    # Tongue search region — faint box so you can see what the detector is watching
-    search = health.get("_search")
-    if search:
-        rx1, ry1, rx2, ry2 = search
-        cv2.rectangle(frame, (rx1, ry1), (rx2, ry2), (80, 60, 40), 1)
-
-    # Tongue tip — cyan dot + "tip" label + extension ratio
-    tip = health.get("_tip")
-    ext = health.get("tongue_ext")
-    if tip:
-        tx, ty = tip
-        tip_color = (0, 230, 255)   # cyan
-        cv2.circle(frame, (tx, ty), 5, tip_color, -1)
-        cv2.circle(frame, (tx, ty), 7, tip_color, 1)
-        ext_txt = f"ext {ext:.2f}" if ext is not None else "tip"
-        cv2.putText(frame, ext_txt, (tx + 9, ty + 4),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, tip_color, 1, cv2.LINE_AA)
-
-    return frame
-
-
-# ── Capture + inference loop ──────────────────────────────────────────
-def capture_loop():
-    global latest_frame, stats
-
-    print("Loading YOLOv8 model (best.pt)...")
-    model    = YOLO("best.pt")
-    analyzer = DogHealthAnalyzer()
-
-    print("Opening camera (index 0)...")
-    cap = cv2.VideoCapture(0)
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH,  640)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-
-    if not cap.isOpened():
-        print("ERROR: Cannot open camera at index 0")
-        return
-
-    print("Ready — open http://nedronjetson.local:5000 on your Mac\n")
-    n, t0 = 0, time.time()
-
-    with lock:
-        stats["running"] = True
-
-    while True:
-        ret, frame = cap.read()
-        if not ret:
-            time.sleep(0.05)
-            continue
-
-        results   = model(frame, imgsz=640, verbose=False, conf=conf_threshold[0])
-        annotated = results[0].plot()
-
-        # Health analysis on original frame (no YOLO drawings), overlay on annotated
-        health = analyzer.update(frame, results[0])
-        _draw_overlay(annotated, health)
-
-        n += 1
-        dogs = len(results[0].boxes) if results[0].boxes is not None else 0
-        _, buf = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 82])
-
-        with lock:
-            prev_level   = stats["health"]["level"]
-            latest_frame = buf.tobytes()
-            stats.update(
-                fps=round(n / (time.time() - t0), 1),
-                dogs=dogs,
-                frame_count=n,
-                health=health,
-            )
-
-        # Log level transitions
-        if health["level"] != prev_level:
-            ts     = time.strftime("%H:%M:%S")
-            detail = (_level_detail(health["signals"])
-                      if health["level"] != "NORMAL" else "Returned to normal")
-            alert_log.appendleft({
-                "time": ts, "level": health["level"],
-                "score": health["score"], "detail": detail,
-            })
-
-        # Keypoint discovery: print all kpt indices, positions, and confidences
-        # so you can identify which index is the nose in your best.pt.
-        if DEBUG_KEYPOINTS and n <= DEBUG_FRAMES and results[0].keypoints is not None:
-            kd = results[0].keypoints.data
-            if len(kd) > 0:
-                kpts = kd[0]
-                lines = [f"  [{ki:2d}] ({float(kpts[ki][0]):6.1f}, {float(kpts[ki][1]):6.1f})  conf={float(kpts[ki][2]):.2f}"
-                         for ki in range(len(kpts)) if float(kpts[ki][2]) >= KPT_CONF_MIN]
-                if lines and n % 15 == 0:
-                    print(f"\n── Frame {n} keypoints (conf≥{KPT_CONF_MIN}) ──")
-                    print("\n".join(lines))
-
-        if n % 30 == 0:
-            ext_str = f"ext={health['tongue_ext']:.2f}" if health.get("tongue_ext") else "ext=none"
-            print(f"Frame {n:5d} | {stats['fps']:5.1f} fps | Dogs: {dogs:2d} | "
-                  f"{health['level']} {health['score']:.0f} | {ext_str}")
-
-
-# ── MJPEG stream ──────────────────────────────────────────────────────
-def generate_mjpeg():
-    while True:
-        with lock:
-            frame = latest_frame
-        if frame is None:
-            time.sleep(0.05)
-            continue
-        yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame + b"\r\n"
-        time.sleep(0.033)
-
-
-# ── Routes ────────────────────────────────────────────────────────────
-@app.route("/")
-def index():
-    return HTML, 200, {"Content-Type": "text/html"}
-
-@app.route("/stream")
-def stream():
-    return Response(generate_mjpeg(), mimetype="multipart/x-mixed-replace; boundary=frame")
-
-@app.route("/stats")
-def get_stats():
-    with lock:
-        return json.dumps(stats, cls=_NumpyEncoder), 200, {"Content-Type": "application/json"}
-
-@app.route("/alert_log")
-def get_alert_log():
-    return json.dumps(list(alert_log), cls=_NumpyEncoder), 200, {"Content-Type": "application/json"}
-
-@app.route("/set_conf")
-def set_conf():
-    try:
-        v = float(request.args.get("val", 0.35))
-        conf_threshold[0] = max(0.10, min(0.90, v))
-    except (ValueError, TypeError):
-        pass
-    return "", 204
-
-_DOCS_DIR = Path(__file__).parent / "docs"
-
-@app.route("/one-pager")
-def one_pager():
-    return send_from_directory(str(_DOCS_DIR), "one-pager.html")
-
-@app.route("/media/<path:filename>")
-def media(filename):
-    return send_from_directory(str(_DOCS_DIR / "media"), filename)
-
-
-if __name__ == "__main__":
-    t = threading.Thread(target=capture_loop, daemon=True)
-    t.start()
-    time.sleep(3)
-    app.run(host="0.0.0.0", port=5000, threaded=True)
