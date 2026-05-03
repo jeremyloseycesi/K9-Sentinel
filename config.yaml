@@ -1,5 +1,5 @@
 camera:
-  index: 1                    # Change to 0 or 2 if your camera is at a different index
+  index: 0                    # Change to 0 or 2 if your camera is at a different index
   width: 640
   height: 480
 
