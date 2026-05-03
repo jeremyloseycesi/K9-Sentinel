@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>K9 Monitor – Health Alerts</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --normal:   #22c55e;
+    --watch:    #eab308;
+    --warning:  #f97316;
+    --critical: #ef4444;
+    --bg:       #090909;
+    --surface:  #111;
+    --border:   #1e1e1e;
+    --text:     #d4d4d4;
+    --muted:    #555;
+  }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: 'SF Mono', Consolas, monospace;
+    height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+  }
+
+  /* ── Header ── */
+  header {
+    background: var(--surface); border-bottom: 1px solid var(--border);
+    padding: 10px 18px; display: flex; align-items: center; gap: 12px; flex-shrink: 0;
+  }
+  h1 { font-size: 0.95rem; font-weight: 600; letter-spacing: 0.07em; color: #fff; }
+  .hbadge {
+    font-size: 0.7rem; padding: 2px 8px; border-radius: 4px; border: 1px solid;
+    transition: all 0.3s;
+  }
+  .hbadge.NORMAL   { background:#0f2a0f; color:var(--normal);   border-color:#1a4a1a; }
+  .hbadge.WATCH    { background:#2a220f; color:var(--watch);    border-color:#4a3a1a; }
+  .hbadge.WARNING  { background:#2a1a0f; color:var(--warning);  border-color:#4a2a1a; }
+  .hbadge.CRITICAL { background:#2a0f0f; color:var(--critical); border-color:#4a1a1a; }
+  .hmeta { margin-left: auto; font-size: 0.68rem; color: #2a2a2a; }
+
+  /* ── Layout ── */
+  main { flex: 1; display: flex; overflow: hidden; }
+  .stream-wrap {
+    flex: 1; background: #040404;
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+  }
+  .stream-wrap img { max-width: 100%; max-height: 100%; display: block; }
+
+  /* ── Sidebar ── */
+  aside {
+    width: 232px; background: var(--surface); border-left: 1px solid var(--border);
+    display: flex; flex-direction: column; overflow-y: auto;
+  }
+  .sec { padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  .sec-title {
+    font-size: 0.62rem; color: #333; text-transform: uppercase;
+    letter-spacing: 0.1em; margin-bottom: 8px;
+  }
+
+  /* ── Status card ── */
+  .status-card {
+    border-radius: 6px; border: 2px solid var(--border);
+    padding: 12px 14px; transition: border-color 0.4s;
+  }
+  .status-card.NORMAL   { border-color: #1a3a1a; }
+  .status-card.WATCH    { border-color: #3a2f1a; }
+  .status-card.WARNING  { border-color: #3a2a1a; }
+  .status-card.CRITICAL {
+    border-color: var(--critical);
+    animation: pulsate 1.1s ease-in-out infinite;
+  }
+  @keyframes pulsate {
+    0%, 100% { box-shadow: none; }
+    50%       { box-shadow: 0 0 14px 4px rgba(239,68,68,0.35); }
+  }
+  .status-lbl   { font-size: 0.62rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 5px; }
+  .status-level { font-size: 1.9rem; font-weight: 800; letter-spacing: 0.04em; line-height: 1; margin-bottom: 4px; transition: color 0.3s; }
+  .status-score { font-size: 0.7rem; color: var(--muted); }
+
+  /* ── Quick stats ── */
+  .quick-row { display: flex; gap: 8px; }
+  .qcard { flex: 1; background: #161616; border: 1px solid var(--border); border-radius: 5px; padding: 7px 9px; }
+  .qcard-lbl { font-size: 0.6rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+  .qcard-val { font-size: 1.1rem; font-weight: 700; color: #fff; margin-top: 2px; }
+  .qcard-val small { font-size: 0.62rem; color: var(--muted); }
+
+  /* ── Signal bars ── */
+  .signal { margin-bottom: 9px; }
+  .signal:last-child { margin-bottom: 0; }
+  .signal-label {
+    display: flex; justify-content: space-between;
+    font-size: 0.7rem; color: #888; margin-bottom: 3px;
+  }
+  .signal-label span:last-child { font-weight: 600; color: #aaa; min-width: 24px; text-align: right; }
+  .signal-track { height: 5px; background: #1c1c1c; border-radius: 3px; overflow: hidden; }
+  .signal-fill  { height: 100%; border-radius: 3px; width: 0%; transition: width 0.4s, background 0.4s; }
+
+  /* ── Alert log ── */
+  .log-scroll { display: flex; flex-direction: column; gap: 5px; max-height: 185px; overflow-y: auto; }
+  .log-entry { padding: 6px 8px; border-radius: 4px; background: #141414; border-left: 3px solid #333; }
+  .log-top { display: flex; align-items: center; gap: 7px; margin-bottom: 2px; }
+  .log-time  { font-size: 0.6rem; color: var(--muted); }
+  .log-level { font-size: 0.68rem; font-weight: 700; letter-spacing: 0.05em; }
+  .log-detail { font-size: 0.63rem; color: #5a5a5a; line-height: 1.4; }
+  .log-empty  { font-size: 0.7rem; color: #252525; font-style: italic; }
+
+  /* ── Confidence slider ── */
+  .slider-row { display: flex; justify-content: space-between; font-size: 0.7rem; color: #666; margin-bottom: 5px; }
+  input[type=range] { width: 100%; accent-color: var(--normal); cursor: pointer; }
+
+  /* ── Footer ── */
+  .footer { margin-top: auto; padding: 10px 14px; border-top: 1px solid var(--border); font-size: 0.62rem; color: #1e1e1e; line-height: 1.9; }
+</style>
+</head>
+<body>
+<header>
+  <h1>K9 Monitor</h1>
+  <span class="hbadge NORMAL" id="h-badge">● LIVE</span>
+  <span class="hmeta">nedronjetson.local:5000</span>
+</header>
+<main>
+  <div class="stream-wrap">
+    <img id="stream" src="/stream" alt="Connecting…">
+  </div>
+  <aside>
+    <!-- Status -->
+    <div class="sec">
+      <div class="status-card NORMAL" id="status-card">
+        <div class="status-lbl">K9 Health Status</div>
+        <div class="status-level" id="status-level" style="color:var(--normal)">NORMAL</div>
+        <div class="status-score" id="status-score">Score: 0.0 / 100</div>
+      </div>
+    </div>
+
+    <!-- Quick stats -->
+    <div class="sec">
+      <div class="quick-row">
+        <div class="qcard">
+          <div class="qcard-lbl">Dogs</div>
+          <div class="qcard-val" id="dogs">–</div>
+        </div>
+        <div class="qcard">
+          <div class="qcard-lbl">FPS</div>
+          <div class="qcard-val" id="fps">–<small>fps</small></div>
+        </div>
+        <div class="qcard">
+          <div class="qcard-lbl">Frames</div>
+          <div class="qcard-val" id="frames" style="font-size:0.8rem">–</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Distress signals -->
+    <div class="sec">
+      <div class="sec-title">Distress Signals</div>
+      <div class="signal">
+        <div class="signal-label"><span>Tongue Extension</span><span id="sv-panting">0</span></div>
+        <div class="signal-track"><div class="signal-fill" id="sf-panting"></div></div>
+        <div style="font-size:0.6rem;color:#333;margin-top:2px">ext ratio: <span id="sv-ext">–</span></div>
+      </div>
+      <div class="signal">
+        <div class="signal-label"><span>Body Posture</span><span id="sv-posture">0</span></div>
+        <div class="signal-track"><div class="signal-fill" id="sf-posture"></div></div>
+      </div>
+      <div class="signal">
+        <div class="signal-label"><span>Head Droop</span><span id="sv-head">0</span></div>
+        <div class="signal-track"><div class="signal-fill" id="sf-head"></div></div>
+      </div>
+    </div>
+
+    <!-- Alert log -->
+    <div class="sec" style="flex:1">
+      <div class="sec-title">Alert Log</div>
+      <div class="log-scroll" id="log-scroll">
+        <div class="log-empty">No alerts yet</div>
+      </div>
+    </div>
+
+    <!-- Confidence -->
+    <div class="sec">
+      <div class="sec-title">Detection Confidence</div>
+      <div class="slider-row"><span>Threshold</span><span id="conf-val">0.35</span></div>
+      <input type="range" id="conf-slider" min="0.10" max="0.90" step="0.05" value="0.35"
+             oninput="setConf(this.value)">
+    </div>
+
+    <div class="footer">
+      Nedron Labs · K9 AI Monitor<br>
+      NVIDIA Jetson Orin Nano Super<br>
+      YOLOv8 Dog Pose · best.pt
+    </div>
+  </aside>
+</main>
+<script>
+const COLORS = {
+  NORMAL:   '#22c55e',
+  WATCH:    '#eab308',
+  WARNING:  '#f97316',
+  CRITICAL: '#ef4444',
+};
+
+function setConf(v) {
+  document.getElementById('conf-val').textContent = parseFloat(v).toFixed(2);
+  fetch('/set_conf?val=' + v).catch(() => {});
+}
+
+function applyLevel(level) {
+  const color = COLORS[level] || COLORS.NORMAL;
+
+  const badge = document.getElementById('h-badge');
+  badge.textContent = level === 'NORMAL' ? '● LIVE' : '● ' + level;
+  badge.className = 'hbadge ' + level;
+
+  const card = document.getElementById('status-card');
+  card.className = 'status-card ' + level;
+
+  const lvlEl = document.getElementById('status-level');
+  lvlEl.textContent = level;
+  lvlEl.style.color = color;
+
+  ['sf-panting', 'sf-posture', 'sf-head'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.background = color;
+  });
+}
+
+function setBar(fillId, valId, val) {
+  const f = document.getElementById(fillId);
+  const v = document.getElementById(valId);
+  if (f) f.style.width = Math.min(val, 100) + '%';
+  if (v) v.textContent = Math.round(val);
+}
+
+function pollStats() {
+  fetch('/stats').then(r => r.json()).then(d => {
+    document.getElementById('dogs').textContent = d.dogs;
+    document.getElementById('fps').innerHTML = d.fps.toFixed(1) + '<small>fps</small>';
+    document.getElementById('frames').textContent = d.frame_count.toLocaleString();
+
+    const h = d.health;
+    applyLevel(h.level);
+    document.getElementById('status-score').textContent =
+      'Score: ' + h.score.toFixed(1) + ' / 100';
+
+    setBar('sf-panting', 'sv-panting', h.signals.panting);
+    setBar('sf-posture', 'sv-posture', h.signals.posture);
+    setBar('sf-head',    'sv-head',    h.signals.head_droop);
+    const extEl = document.getElementById('sv-ext');
+    if (extEl) extEl.textContent = h.tongue_ext != null ? h.tongue_ext.toFixed(2) : '–';
+  }).catch(() => {
+    document.getElementById('h-badge').className = 'hbadge CRITICAL';
+    document.getElementById('h-badge').textContent = '● OFFLINE';
+  });
+}
+
+function pollLog() {
+  fetch('/alert_log').then(r => r.json()).then(entries => {
+    const wrap = document.getElementById('log-scroll');
+    if (!entries.length) {
+      wrap.innerHTML = '<div class="log-empty">No alerts yet</div>';
+      return;
+    }
+    wrap.innerHTML = entries.map(e => {
+      const c = COLORS[e.level] || '#555';
+      return `<div class="log-entry" style="border-left-color:${c}">
+        <div class="log-top">
+          <span class="log-time">${e.time}</span>
+          <span class="log-level" style="color:${c}">${e.level}</span>
+        </div>
+        <div class="log-detail">${e.detail} &middot; ${e.score.toFixed(0)}/100</div>
+      </div>`;
+    }).join('');
+  }).catch(() => {});
+}
+
+setInterval(pollStats, 500);
+setInterval(pollLog,   2000);
+pollStats();
+pollLog();
+</script>
+</body>
+</html>
