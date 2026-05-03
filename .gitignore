@@ -1,0 +1,28 @@
+# YOLO / training artifacts
+runs/
+*.pt
+best.pt
+last.pt
+*.onnx
+*.engine
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+k9-env/
+.env
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Datasets
+ultralytics/datasets/
