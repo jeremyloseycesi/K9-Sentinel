@@ -1,0 +1,6 @@
+ultralytics>=8.3.0
+flask>=3.0.0
+opencv-python>=4.9.0
+numpy
+meshtastic
+pyyaml
