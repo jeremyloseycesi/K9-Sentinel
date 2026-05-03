@@ -55,5 +55,5 @@ class MeshtasticRadio(RadioInterface):
         if self.interface:
             try:
                 self.interface.close()
-            except:
+            except Exception:
                 pass

@@ -6,13 +6,14 @@ import time
 import threading
 import collections
 from pathlib import Path
+from typing import Optional
 
 from flask import Flask, Response, render_template, jsonify, request, send_from_directory
 
 app = Flask(__name__, template_folder="views")
 
 _lock = threading.Lock()
-latest_frame: bytes = None
+latest_frame: Optional[bytes] = None
 stats = {}
 alert_log = collections.deque(maxlen=12)
 
