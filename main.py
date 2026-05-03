@@ -87,7 +87,8 @@ class K9SentinelApplication:
         )
         self.scorer = PantingScorer(
             hold_frames=self.config["alert"]["hold_frames"],
-            alpha=self.config["alert"]["alpha"]
+            alpha=self.config["alert"]["alpha"],
+            scoring=self.config.get("scoring", {})
         )
 
         # Sensor runs on a background thread to avoid blocking inference
@@ -144,13 +145,7 @@ class K9SentinelApplication:
 
                 health = self.scorer.update(frame, yolo_result, temp_c)
 
-                if health["level"] in ("WARNING", "CRITICAL"):
-                    self.radio.send_alert(
-                        level=health["level"],
-                        message=f"Score: {health['score']:.1f} | Temp: {temp_c:.1f}°C"
-                    )
-
-                # Log level transitions
+                # Log level transitions and fire alert only on change
                 if health["level"] != self._prev_level:
                     signals = health.get("signals", {})
                     if signals:
@@ -164,6 +159,11 @@ class K9SentinelApplication:
                         "score":  health["score"],
                         "detail": detail,
                     })
+                    if health["level"] in ("WARNING", "CRITICAL"):
+                        self.radio.send_alert(
+                            level=health["level"],
+                            message=f"Score: {health['score']:.1f} | Temp: {temp_c:.1f}°C"
+                        )
                     self._prev_level = health["level"]
 
                 # Build annotated frame with YOLO overlay + health overlay

@@ -5,8 +5,9 @@ Flask web server - controller only.
 import time
 import threading
 import collections
+from pathlib import Path
 
-from flask import Flask, Response, render_template, jsonify, request
+from flask import Flask, Response, render_template, jsonify, request, send_from_directory
 
 app = Flask(__name__, template_folder="views")
 
@@ -68,6 +69,19 @@ def set_conf():
     except (ValueError, TypeError):
         pass
     return "", 204
+
+
+_DOCS_DIR = Path(__file__).parent.parent.parent / "docs"
+
+
+@app.route("/one-pager")
+def one_pager():
+    return send_from_directory(str(_DOCS_DIR), "one-pager.html")
+
+
+@app.route("/media/<path:filename>")
+def media(filename):
+    return send_from_directory(str(_DOCS_DIR / "media"), filename)
 
 
 def run_dashboard(host="0.0.0.0", port=5000):

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>K9 Monitor – Health Alerts</title>
+<title>K9 Sentinel – Health Alerts</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
@@ -37,6 +37,11 @@
   .hbadge.WARNING  { background:#2a1a0f; color:var(--warning);  border-color:#4a2a1a; }
   .hbadge.CRITICAL { background:#2a0f0f; color:var(--critical); border-color:#4a1a1a; }
   .hmeta { margin-left: auto; font-size: 0.68rem; color: #2a2a2a; }
+  .onepager-btn {
+    font-size: 0.6rem; color: #333; text-decoration: none;
+    letter-spacing: 0.05em; transition: color 0.2s;
+  }
+  .onepager-btn:hover { color: #666; }
 
   /* ── Layout ── */
   main { flex: 1; display: flex; overflow: hidden; }
@@ -114,9 +119,9 @@
 </head>
 <body>
 <header>
-  <h1>K9 Monitor</h1>
+  <h1>K9 Sentinel</h1>
   <span class="hbadge NORMAL" id="h-badge">● LIVE</span>
-  <span class="hmeta">nedronjetson.local:5000</span>
+  <span class="hmeta">192.168.8.127:5000 &nbsp;·&nbsp; <a href="/one-pager" target="_blank" class="onepager-btn">one-pager ↗</a></span>
 </header>
 <main>
   <div class="stream-wrap">
@@ -186,7 +191,7 @@
     </div>
 
     <div class="footer">
-      Nedron Labs · K9 AI Monitor<br>
+      Nedron Labs · K9 Sentinel<br>
       NVIDIA Jetson Orin Nano Super<br>
       YOLOv8 Dog Pose · best.pt
     </div>

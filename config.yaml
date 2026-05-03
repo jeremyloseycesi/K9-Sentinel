@@ -1,10 +1,10 @@
 camera:
-  index: 0                    # Change to 0 or 2 if your camera is at a different index
+  index: 0
   width: 640
   height: 480
 
 model:
-  path: "best.pt"             # Your custom trained dog-pose model
+  path: "best.pt"
   conf_threshold: 0.35
   imgsz: 640
 
@@ -12,8 +12,29 @@ sensor:
   enabled: true
 
 alert:
-  hold_frames: 5              # How many consecutive frames a new level must hold
-  alpha: 0.20                 # EMA smoothing factor for scores
+  hold_frames: 3
+  alpha: 0.32
+
+scoring:
+  # Signal weights
+  w_panting: 12.0
+  w_head:    48.0
+  w_posture: 58.0
+
+  # Level thresholds
+  level_watch:    18
+  level_warning:  35
+  level_critical: 52
+
+  # Detection thresholds
+  posture_collapse: 0.52
+  agitation_watch:  0.16
+  temp_watch_c:     25.0
+  temp_critical_c:  29.0
+  no_dog_frames:    120
+
+  movement_window:    25
+  movement_threshold: 0.018
 
 dashboard:
   host: "0.0.0.0"
