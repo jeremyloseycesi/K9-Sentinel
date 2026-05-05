@@ -48,7 +48,7 @@ class PantingScorer:
 
     # ── Public ──────────────────────────────────────────────────────────────
 
-    def update(self, frame: np.ndarray, yolo_result: Any, temp_c: float = 22.0) -> Dict:
+    def update(self, frame: np.ndarray, yolo_result: Any) -> Dict:
         self._tongue_tip = self._tongue_search = self._tongue_ext = None
 
         if yolo_result is None or yolo_result.boxes is None or len(yolo_result.boxes) == 0:
@@ -135,7 +135,7 @@ class PantingScorer:
         upper = y1 + (y2 - y1) * 0.60
         best_y = None
         for ki in range(len(kpts)):
-            x, y, conf = float(kpts[ki][0]), float(kpts[ki][1]), float(kpts[ki][2])
+            _, y, conf = float(kpts[ki][0]), float(kpts[ki][1]), float(kpts[ki][2])
             if conf >= KPT_CONF_MIN and y1 <= y < upper:
                 if best_y is None or y < best_y:
                     best_y = y
